@@ -41,7 +41,21 @@ const IMAGE_ENDPOINTS = {
   "fal-ai/bytedance/seedream/v4.5/edit": { family: "seedream45", edit: true, maxImages: 6, maxInputs: 10, sizes: { auto_2K: 2048, auto_4K: 4096 }, defaultSize: { width: 2048, height: 2048 }, keys: ["prompt", "image_urls", "image_size", "num_images", "max_images", "seed", "enable_safety_checker"] },
   "bytedance/seedream/v5/pro/text-to-image": { family: "seedream5", edit: false, maxImages: 6, sizes: { auto_1K: 1024, "auto_1.5K": 1536, auto_2K: 2048 }, defaultSize: "auto_2K", keys: ["prompt", "image_size", "num_images", "output_format", "watermark", "enhance_prompt_mode", "enable_safety_checker"] },
   "bytedance/seedream/v5/pro/edit": { family: "seedream5", edit: true, maxImages: 6, maxInputs: 10, sizes: { auto_1K: 1024, "auto_1.5K": 1536, auto_2K: 2048 }, defaultSize: "auto_2K", keys: ["prompt", "image_urls", "image_size", "num_images", "output_format", "watermark", "enhance_prompt_mode", "enable_safety_checker", "background"] },
+  "kling/v4/text-to-image": { family: "kling4", edit: false, maxImages: 9, keys: ["prompt", "result_type", "num_images", "series_amount", "resolution", "aspect_ratio"] },
+  "kling/v4/image-to-image": { family: "kling4", edit: true, maxImages: 9, maxInputs: 10, keys: ["prompt", "image_urls", "elements", "result_type", "num_images", "series_amount", "resolution", "aspect_ratio"] },
+  "kling/v4/long-image": { family: "kling4long", edit: false, maxImages: 1, keys: ["prompt", "skill", "image_urls", "style_image_url", "subject_image_url", "length", "resolution"] },
 };
+// Kling Image V4: aspect ratios, resolutions and limits of fal's schema. A
+// series of images is 2 to 10 images, or as many as the model picks
+// ("auto"), which reserves the maximum.
+const KLING_IMAGE_RATIOS = ["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"];
+const KLING_IMAGE_RESOLUTIONS = ["2K", "4K", "8K"];
+const LONG_IMAGE_RESOLUTIONS = ["1K", "2K"];
+const LONG_IMAGE_LENGTHS = ["short", "medium", "long"];
+const KLING_SERIES_MAX = 10;
+const KLING_MAX_REFERENCES = 10;
+const KLING_MAX_ELEMENTS = 7;
+const LONG_IMAGE_MAX_PRODUCTS = 3;
 
 // Curated video endpoints. duration is {format, min, max, values, default}:
 // "string" sends "5", "int" sends 5, "suffix" sends "8s". resolution lists
@@ -77,7 +91,7 @@ export const meta = {
     "en": "Run fal.ai model endpoints through fal's queue API, with OpenAI-compatible image and video entry points for popular image and video models",
     "zh": "通过 fal 队列接口调用 fal.ai 模型端点，并为常用图片和视频模型提供 OpenAI 兼容的图片与视频入口"
   },
-  "version": "1.1.1",
+  "version": "1.2.0",
   "author": {
     "name": "ByAiden",
     "url": "https://github.com/ByAiden"
@@ -95,6 +109,9 @@ export const meta = {
     "fal-ai/bytedance/seedream/v4.5/edit",
     "bytedance/seedream/v5/pro/text-to-image",
     "bytedance/seedream/v5/pro/edit",
+    "kling/v4/text-to-image",
+    "kling/v4/image-to-image",
+    "kling/v4/long-image",
     "fal-ai/kling-video/v3/pro/text-to-video",
     "fal-ai/kling-video/v3/pro/image-to-video",
     "kling/v4/text-to-video",
@@ -276,6 +293,179 @@ export const meta = {
     },
     {
       "models": [
+        "kling/v4/text-to-image",
+        "kling/v4/image-to-image"
+      ],
+      "schema": {
+        "images": {
+          "type": "number",
+          "unit": "count",
+          "unitLabel": {
+            "en": "image",
+            "zh": "张"
+          },
+          "description": {
+            "en": "Output image unit price",
+            "zh": "输出图片单价"
+          }
+        },
+        "resolution": {
+          "enum": [
+            "1K",
+            "2K",
+            "4K",
+            "8K"
+          ],
+          "description": {
+            "en": "Output image resolution",
+            "zh": "输出图片分辨率"
+          }
+        },
+        "input_images": {
+          "type": "number",
+          "unit": "count",
+          "unitLabel": {
+            "en": "image",
+            "zh": "张"
+          },
+          "description": {
+            "en": "Reference image unit price",
+            "zh": "参考图片单价"
+          }
+        },
+        "layout": {
+          "enum": [
+            "image",
+            "webpage",
+            "ecommerce_short",
+            "ecommerce_medium",
+            "ecommerce_long"
+          ],
+          "description": {
+            "en": "Output layout: images, or a long webpage or ecommerce image",
+            "zh": "输出版式：普通图片，或网页 / 电商长图"
+          }
+        },
+        "units": {
+          "type": "number",
+          "unit": "credit",
+          "description": {
+            "en": "fal billing unit price",
+            "zh": "fal 计费单位单价"
+          }
+        }
+      },
+      "examples": [
+        {
+          "label": "Kling Image V4 2K x2",
+          "facts": {
+            "images": 2,
+            "resolution": "2K",
+            "input_images": 0,
+            "layout": "image",
+            "units": 2
+          }
+        },
+        {
+          "label": "Kling Image V4 image to image 4K, 2 references",
+          "facts": {
+            "images": 1,
+            "resolution": "4K",
+            "input_images": 2,
+            "layout": "image",
+            "units": 1
+          }
+        }
+      ]
+    },
+    {
+      "models": [
+        "kling/v4/long-image"
+      ],
+      "schema": {
+        "images": {
+          "type": "number",
+          "unit": "count",
+          "unitLabel": {
+            "en": "image",
+            "zh": "张"
+          },
+          "description": {
+            "en": "Output image unit price",
+            "zh": "输出图片单价"
+          }
+        },
+        "resolution": {
+          "enum": [
+            "1K",
+            "2K",
+            "4K",
+            "8K"
+          ],
+          "description": {
+            "en": "Output image resolution",
+            "zh": "输出图片分辨率"
+          }
+        },
+        "input_images": {
+          "type": "number",
+          "unit": "count",
+          "unitLabel": {
+            "en": "image",
+            "zh": "张"
+          },
+          "description": {
+            "en": "Reference image unit price",
+            "zh": "参考图片单价"
+          }
+        },
+        "layout": {
+          "enum": [
+            "image",
+            "webpage",
+            "ecommerce_short",
+            "ecommerce_medium",
+            "ecommerce_long"
+          ],
+          "description": {
+            "en": "Output layout: images, or a long webpage or ecommerce image",
+            "zh": "输出版式：普通图片，或网页 / 电商长图"
+          }
+        },
+        "units": {
+          "type": "number",
+          "unit": "credit",
+          "description": {
+            "en": "fal billing unit price",
+            "zh": "fal 计费单位单价"
+          }
+        }
+      },
+      "examples": [
+        {
+          "label": "Kling long image, webpage 2K with a style image",
+          "facts": {
+            "images": 1,
+            "resolution": "2K",
+            "input_images": 1,
+            "layout": "webpage",
+            "units": 1
+          }
+        },
+        {
+          "label": "Kling long image, ecommerce medium 1K, 1 product",
+          "facts": {
+            "images": 1,
+            "resolution": "1K",
+            "input_images": 1,
+            "layout": "ecommerce_medium",
+            "units": 1
+          }
+        }
+      ]
+    },
+    {
+      "models": [
         "fal-ai/kling-video/v3/pro/text-to-video",
         "fal-ai/kling-video/v3/pro/image-to-video",
         "kling/v4/text-to-video",
@@ -391,7 +581,10 @@ export const meta = {
         "fal-ai/bytedance/seedream/v4.5/text-to-image",
         "fal-ai/bytedance/seedream/v4.5/edit",
         "bytedance/seedream/v5/pro/text-to-image",
-        "bytedance/seedream/v5/pro/edit"
+        "bytedance/seedream/v5/pro/edit",
+        "kling/v4/text-to-image",
+        "kling/v4/image-to-image",
+        "kling/v4/long-image"
       ]
     },
     {
@@ -418,7 +611,7 @@ export const meta = {
 
 // The gateway reads the manifest statically, so the code below uses these copies of its values.
 const PLUGIN_KEY = "byaiden_fal";
-const MODEL_IDS = ["fal-ai/flux/dev","fal-ai/flux/schnell","fal-ai/flux-2-pro","fal-ai/flux-2-pro/edit","fal-ai/nano-banana-pro","fal-ai/nano-banana-pro/edit","fal-ai/bytedance/seedream/v4.5/text-to-image","fal-ai/bytedance/seedream/v4.5/edit","bytedance/seedream/v5/pro/text-to-image","bytedance/seedream/v5/pro/edit","fal-ai/kling-video/v3/pro/text-to-video","fal-ai/kling-video/v3/pro/image-to-video","kling/v4/text-to-video","kling/v4/image-to-video","alibaba/wan-3.0/text-to-video","alibaba/wan-3.0/image-to-video","minimax/h3/text-to-video","minimax/h3/image-to-video","google/gemini-omni-flash/v1.2/text-to-video","google/gemini-omni-flash/v1.2/image-to-video","fal-ai/veo3.1","fal-ai/veo3.1/image-to-video","xai/grok-imagine-video/v1.5/text-to-video","xai/grok-imagine-video/v1.5/image-to-video","fal-endpoint-1","fal-endpoint-2","fal-endpoint-3","fal-endpoint-4","fal-endpoint-5","fal-endpoint-6","fal-endpoint-7","fal-endpoint-8","fal-endpoint-9","fal-endpoint-10"];
+const MODEL_IDS = ["fal-ai/flux/dev","fal-ai/flux/schnell","fal-ai/flux-2-pro","fal-ai/flux-2-pro/edit","fal-ai/nano-banana-pro","fal-ai/nano-banana-pro/edit","fal-ai/bytedance/seedream/v4.5/text-to-image","fal-ai/bytedance/seedream/v4.5/edit","bytedance/seedream/v5/pro/text-to-image","bytedance/seedream/v5/pro/edit","kling/v4/text-to-image","kling/v4/image-to-image","kling/v4/long-image","fal-ai/kling-video/v3/pro/text-to-video","fal-ai/kling-video/v3/pro/image-to-video","kling/v4/text-to-video","kling/v4/image-to-video","alibaba/wan-3.0/text-to-video","alibaba/wan-3.0/image-to-video","minimax/h3/text-to-video","minimax/h3/image-to-video","google/gemini-omni-flash/v1.2/text-to-video","google/gemini-omni-flash/v1.2/image-to-video","fal-ai/veo3.1","fal-ai/veo3.1/image-to-video","xai/grok-imagine-video/v1.5/text-to-video","xai/grok-imagine-video/v1.5/image-to-video","fal-endpoint-1","fal-endpoint-2","fal-endpoint-3","fal-endpoint-4","fal-endpoint-5","fal-endpoint-6","fal-endpoint-7","fal-endpoint-8","fal-endpoint-9","fal-endpoint-10"];
 
 function trimmed(value) {
   return String(value === undefined || value === null ? "" : value).trim();
@@ -484,9 +677,13 @@ function endpointOf(ctx) {
 // The usage profile the gateway checks facts against: the profile of the
 // upstream endpoint when the plugin declares it, else that of the client's
 // model, else the plugin default.
+function klingImage(model) {
+  return !!IMAGE_ENDPOINTS[model] && /^kling4/.test(IMAGE_ENDPOINTS[model].family);
+}
+
 function profileKind(identity) {
   for (const name of [identity.upstreamModel, identity.model].map(trimmed)) {
-    if (IMAGE_ENDPOINTS[name]) return "image";
+    if (IMAGE_ENDPOINTS[name]) return klingImage(name) ? "kling_image" : "image";
     if (VIDEO_ENDPOINTS[name]) return "video";
     if (name && MODEL_IDS.includes(name)) return "units";
   }
@@ -651,6 +848,106 @@ function extraInputImages(images, inputs) {
   return (Number(images) || 0) * Math.max((Number(inputs) || 0) - 1, 0);
 }
 
+function klingElement(value, index) {
+  const name = "elements[" + index + "]";
+  const element = plainObject(value);
+  if (!element) throw new Error(name + " must be an object");
+  for (const key of Object.keys(element)) {
+    if (key !== "frontal_image_url" && key !== "reference_image_urls") throw new Error(name + "." + key + " is not supported");
+  }
+  if (!present(element.frontal_image_url)) throw new Error(name + ".frontal_image_url is required");
+  const views = element.reference_image_urls;
+  if (!Array.isArray(views) || views.length < 1 || views.length > 3) throw new Error(name + ".reference_image_urls must hold 1 to 3 images");
+  return {
+    frontal_image_url: mediaURL(element.frontal_image_url, name + ".frontal_image_url"),
+    reference_image_urls: views.map(function (url, i) {
+      return mediaURL(url, name + ".reference_image_urls[" + i + "]");
+    }),
+  };
+}
+
+// Kling Image V4 on fal: each delivered image is priced by its resolution,
+// plus a flat charge per reference image or element. The image count, the
+// result type and the resolution are sent explicitly.
+function klingImageRequest(model, source) {
+  const spec = IMAGE_ENDPOINTS[model];
+  rejectQueueOverrides(source);
+  const input = {};
+  for (const key of Object.keys(source)) {
+    if (key === "sync_mode") continue;
+    if (!spec.keys.includes(key)) throw new Error(key + " is not a supported input of " + model);
+    input[key] = copy(source[key]);
+  }
+  if (typeof input.prompt !== "string" || !input.prompt.trim()) throw new Error("prompt is required");
+  if (spec.family === "kling4long") return longImageRequest(input);
+  let references = 0;
+  if (spec.edit) {
+    if (!Array.isArray(input.image_urls) || !input.image_urls.length) throw new Error("image_urls is required on " + model);
+    input.image_urls = input.image_urls.map(function (url, index) {
+      return mediaURL(url, "image_urls[" + index + "]");
+    });
+    if (present(input.elements)) {
+      if (!Array.isArray(input.elements)) throw new Error("elements must be an array");
+      if (input.elements.length > KLING_MAX_ELEMENTS) throw new Error("elements takes at most " + KLING_MAX_ELEMENTS + " elements on " + model);
+      input.elements = input.elements.map(klingElement);
+    }
+    references = input.image_urls.length + (input.elements ? input.elements.length : 0);
+    if (references > KLING_MAX_REFERENCES) throw new Error("image_urls and elements together take at most " + KLING_MAX_REFERENCES + " on " + model);
+  }
+  input.result_type = present(input.result_type) ? enumValue(input.result_type, "result_type", ["single", "series"]) : "single";
+  let images;
+  if (input.result_type === "series") {
+    if (present(input.num_images)) throw new Error("num_images applies only when result_type is single; set series_amount for a series");
+    const amount = present(input.series_amount) ? input.series_amount : 4;
+    if (trimmed(amount).toLowerCase() === "auto") {
+      input.series_amount = "auto";
+      images = KLING_SERIES_MAX;
+    } else {
+      images = integerValue(amount, "series_amount", 2, KLING_SERIES_MAX);
+      input.series_amount = images;
+    }
+  } else {
+    if (present(input.series_amount)) throw new Error("series_amount applies only when result_type is series");
+    images = present(input.num_images) ? integerValue(input.num_images, "num_images", 1, spec.maxImages) : 1;
+    input.num_images = images;
+  }
+  input.resolution = present(input.resolution) ? enumValue(input.resolution, "resolution", KLING_IMAGE_RESOLUTIONS) : "2K";
+  if (present(input.aspect_ratio)) input.aspect_ratio = enumValue(input.aspect_ratio, "aspect_ratio", KLING_IMAGE_RATIOS);
+  return { input: input, facts: { images: images, resolution: input.resolution, input_images: references, layout: "image", units: images } };
+}
+
+// Kling Image V4 Long Image: one long image per request, priced by its
+// layout (webpage, or ecommerce by page length) and resolution, plus a flat
+// charge per reference image.
+function longImageRequest(input) {
+  input.skill = present(input.skill) ? enumValue(input.skill, "skill", ["webpage", "ecommerce"]) : "webpage";
+  input.resolution = present(input.resolution) ? enumValue(input.resolution, "resolution", LONG_IMAGE_RESOLUTIONS) : "1K";
+  let references = 0;
+  let layout = "webpage";
+  if (input.skill === "ecommerce") {
+    for (const key of ["style_image_url", "subject_image_url"]) {
+      if (present(input[key])) throw new Error(key + " applies only to skill webpage");
+    }
+    if (!Array.isArray(input.image_urls) || !input.image_urls.length || input.image_urls.length > LONG_IMAGE_MAX_PRODUCTS)
+      throw new Error("image_urls must hold 1 to " + LONG_IMAGE_MAX_PRODUCTS + " product images for skill ecommerce");
+    input.image_urls = input.image_urls.map(function (url, index) {
+      return mediaURL(url, "image_urls[" + index + "]");
+    });
+    input.length = present(input.length) ? enumValue(input.length, "length", LONG_IMAGE_LENGTHS) : "medium";
+    references = input.image_urls.length;
+    layout = "ecommerce_" + input.length;
+  } else {
+    if (present(input.image_urls)) throw new Error("image_urls applies only to skill ecommerce; use style_image_url or subject_image_url");
+    if (present(input.length)) throw new Error("length applies only to skill ecommerce");
+    for (const key of ["style_image_url", "subject_image_url"]) {
+      if (!present(input[key])) continue;
+      input[key] = mediaURL(input[key], key);
+      references++;
+    }
+  }
+  return { input: input, facts: { images: 1, resolution: input.resolution, input_images: references, layout: layout, units: 1 } };
+}
+
 function durationSeconds(value, spec) {
   const text = typeof value === "number" ? String(value) : trimmed(value).toLowerCase().replace(/s$/, "");
   if (!/^\d+$/.test(text)) throw new Error("duration must be a whole number of seconds");
@@ -734,6 +1031,7 @@ function genericRequest(source) {
 function falRequest(model, source) {
   const input = plainObject(source);
   if (!input) throw new Error("input must be an object");
+  if (klingImage(model)) return klingImageRequest(model, input);
   if (IMAGE_ENDPOINTS[model]) return imageRequest(model, input);
   if (VIDEO_ENDPOINTS[model]) return videoRequest(model, input);
   return genericRequest(input);
@@ -744,6 +1042,10 @@ function profileFacts(kind, facts) {
   if (kind === "image") {
     if (present(facts.images)) return facts;
     return { images: 1, megapixels: 1, input_images: 0, extra_input_images: 0, large_output: false, web_search: false, units: facts.units };
+  }
+  if (kind === "kling_image") {
+    if (present(facts.layout)) return facts;
+    return { images: 1, resolution: "2K", input_images: 0, layout: "image", units: facts.units };
   }
   if (kind === "video") {
     if (present(facts.seconds)) return facts;
@@ -1139,6 +1441,15 @@ export function extractUsageOnComplete(task, result, data) {
       facts.units = imageUnits(model, facts);
     }
   }
+  if (kind === "kling_image" && IMAGE_ENDPOINTS[model]) {
+    const delivered = artifactEntries(data).filter(function (entry) {
+      return entry.type === "image";
+    }).length;
+    if (delivered) {
+      facts.images = Math.min(delivered, MAX_IMAGES);
+      facts.units = facts.images;
+    }
+  }
   if (kind === "image") facts.extra_input_images = extraInputImages(facts.images, facts.input_images);
   if (units) facts.units = Math.min(units, MAX_UNITS);
   return facts;
@@ -1220,7 +1531,7 @@ function openAIImage(value) {
 }
 
 // fal fields an OpenAI request may also carry, passed on as they are.
-const IMAGE_PASSTHROUGH = ["seed", "aspect_ratio", "resolution", "image_size", "output_format", "enable_web_search", "safety_tolerance", "negative_prompt", "guidance_scale", "num_inference_steps", "enable_safety_checker", "max_images", "num_images", "enhance_prompt_mode", "watermark", "thinking_level", "system_prompt", "acceleration"];
+const IMAGE_PASSTHROUGH = ["seed", "aspect_ratio", "resolution", "image_size", "output_format", "enable_web_search", "safety_tolerance", "negative_prompt", "guidance_scale", "num_inference_steps", "enable_safety_checker", "max_images", "num_images", "enhance_prompt_mode", "watermark", "thinking_level", "system_prompt", "acceleration", "result_type", "series_amount", "elements", "skill", "length", "style_image_url", "subject_image_url", "image_urls"];
 const VIDEO_PASSTHROUGH = ["duration", "resolution", "aspect_ratio", "generate_audio", "audio", "negative_prompt", "seed", "end_image_url", "image_url", "start_image_url", "cfg_scale", "shot_type", "enable_safety_checker", "enable_prompt_expansion", "auto_fix", "prompt_expansion_mode"];
 
 // The OpenAI Images API on a curated endpoint: prompt, n, size and
@@ -1236,12 +1547,22 @@ function openAIImageInput(req, operation, images, model) {
   for (const key of IMAGE_PASSTHROUGH) {
     if (present(req[key]) && spec.keys.includes(key)) input[key] = req[key];
   }
-  if (given(req.n)) input.num_images = integerValue(req.n, "n", 1, spec.maxImages);
+  // Endpoints without num_images (FLUX.2 Pro, the long image) render one image.
+  if (given(req.n)) {
+    const n = integerValue(req.n, "n", 1, spec.maxImages);
+    if (spec.keys.includes("num_images")) input.num_images = n;
+  }
   if (given(req.output_format) && spec.keys.includes("output_format")) input.output_format = trimmed(req.output_format).toLowerCase() === "jpg" ? "jpeg" : req.output_format;
   if (given(req.size) && trimmed(req.size).toLowerCase() !== "auto" && !present(req.image_size)) {
     const sides = sizeParts(req.size);
-    if (spec.family === "banana") {
-      const longer = Math.max(sides.width, sides.height);
+    const longest = Math.max(sides.width, sides.height);
+    if (spec.family === "kling4") {
+      if (!present(req.resolution)) input.resolution = longest > 4096 ? "8K" : longest > 2048 ? "4K" : "2K";
+      if (!present(req.aspect_ratio)) input.aspect_ratio = nearestRatio(sides.width, sides.height, KLING_IMAGE_RATIOS);
+    } else if (spec.family === "kling4long") {
+      if (!present(req.resolution)) input.resolution = longest > 1024 ? "2K" : "1K";
+    } else if (spec.family === "banana") {
+      const longer = longest;
       if (!present(req.resolution)) input.resolution = longer > 2048 ? "4K" : longer > 1024 ? "2K" : "1K";
       if (!present(req.aspect_ratio)) input.aspect_ratio = nearestRatio(sides.width, sides.height, BANANA_RATIOS);
     } else {

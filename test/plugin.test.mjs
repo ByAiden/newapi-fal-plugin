@@ -89,8 +89,10 @@ test("profiles cover every curated model and examples are complete vectors", () 
   for (const example of meta.usageExamples) assert.deepEqual(Object.keys(example.facts), Object.keys(meta.usageSchema));
   const image = meta.protocols.find((p) => p.name === "openai_image").models;
   const video = meta.protocols.find((p) => p.name === "openai_video").models;
-  assert.deepEqual(image, meta.usageProfiles[0].models);
-  assert.deepEqual(video, meta.usageProfiles[1].models);
+  assert.deepEqual(image, meta.usageProfiles[0].models.concat(meta.usageProfiles[1].models, meta.usageProfiles[2].models));
+  assert.deepEqual(video, meta.usageProfiles[3].models);
+  // Kling Image V4 and its long image share one schema; each profile has its own price examples.
+  assert.deepEqual(meta.usageProfiles[1].schema, meta.usageProfiles[2].schema);
 });
 
 test("native route submits any fal endpoint with Key auth", () => {
@@ -491,4 +493,139 @@ test("new_api: a failed middle request fails the outer task", () => {
   const body = native.requestStatus({ artifacts: {} }, { task_id: "task_middle", status: "FAILURE", data: { status: "COMPLETED", request_id: "r", error: "nsfw", error_type: "content_policy" } });
   assert.deepEqual(plugin.parseTaskResult(q, body, { status: 200, headers: {} }).status, "FAILURE");
   assert.equal(plugin.extractUsageOnComplete(q, { status: "FAILURE" }, body), null);
+});
+
+const KLING_FACTS = ["images", "resolution", "input_images", "layout", "units"];
+const KLING_T2I = "kling/v4/text-to-image";
+const KLING_I2I = "kling/v4/image-to-image";
+const LONG = "kling/v4/long-image";
+// fal's list prices for Kling Image V4 and the README expressions written as functions of the facts.
+const KLING_PRICE = { "2K": 0.063, "4K": 0.094, "8K": 0.157 };
+const LONG_PRICE = { webpage: { "1K": 0.549, "2K": 0.596 }, ecommerce_short: { "1K": 0.235, "2K": 0.282 }, ecommerce_medium: { "1K": 0.47, "2K": 0.549 }, ecommerce_long: { "1K": 0.784, "2K": 0.862 } };
+const klingCost = (f) => (f.layout === "image" ? f.images * KLING_PRICE[f.resolution] : f.images * LONG_PRICE[f.layout][f.resolution]) + f.input_images * 0.003;
+
+test("kling image v4: profile, explicit defaults and per-image facts", () => {
+  const profile = meta.usageProfiles.find((p) => p.models.includes(KLING_T2I));
+  assert.deepEqual(profile.models, [KLING_T2I, KLING_I2I]);
+  assert.deepEqual(Object.keys(profile.schema), KLING_FACTS);
+  assert.deepEqual(meta.usageProfiles.find((p) => p.models.includes(LONG)).models, [LONG]);
+  const plain = decodeNative({ model: KLING_T2I, input: { prompt: "x" } });
+  assert.equal(plain.action, "text_to_image");
+  assert.deepEqual(plugin.buildSubmitRequest(driver(plain)).body, { prompt: "x", result_type: "single", num_images: 1, resolution: "2K" });
+  assert.equal(plugin.buildSubmitRequest(driver(plain)).url, BASE + "/kling/v4/text-to-image");
+  assert.deepEqual(plugin.extractUsage(driver(plain)), { images: 1, resolution: "2K", input_images: 0, layout: "image", units: 1 });
+  const many = decodeNative({ model: KLING_T2I, input: { prompt: "x", num_images: 4, resolution: "8k", aspect_ratio: "21:9" } });
+  assert.deepEqual(many.requestBody.input, { prompt: "x", num_images: 4, resolution: "8K", aspect_ratio: "21:9", result_type: "single" });
+  const facts = plugin.extractUsage(driver(many));
+  assert.deepEqual(facts, { images: 4, resolution: "8K", input_images: 0, layout: "image", units: 4 });
+  assert.ok(Math.abs(klingCost(facts) - 4 * 0.157) < 1e-12);
+  // fal's own example: 4 images at 2K with 1 reference image cost 0.255.
+  const edit = decodeNative({ model: KLING_I2I, input: { prompt: "Turn @Image1 into a render", image_urls: ["https://a/1.png"], num_images: 4 } });
+  assert.equal(edit.action, "image_edit");
+  const editFacts = plugin.extractUsage(driver(edit));
+  assert.deepEqual(editFacts, { images: 4, resolution: "2K", input_images: 1, layout: "image", units: 4 });
+  assert.ok(Math.abs(klingCost(editFacts) - 0.255) < 1e-12);
+});
+
+test("kling image v4: series, elements and limits", () => {
+  const series = decodeNative({ model: KLING_T2I, input: { prompt: "x", result_type: "series", series_amount: "6" } });
+  assert.deepEqual(series.requestBody.input, { prompt: "x", result_type: "series", series_amount: 6, resolution: "2K" });
+  assert.equal(plugin.extractUsage(driver(series)).images, 6);
+  const fallback = decodeNative({ model: KLING_T2I, input: { prompt: "x", result_type: "series" } });
+  assert.equal(fallback.requestBody.input.series_amount, 4);
+  // "auto" lets the model pick up to 10 images: reserve 10, settle on the delivered ones.
+  const auto = decodeNative({ model: KLING_T2I, input: { prompt: "x", result_type: "series", series_amount: "AUTO", resolution: "4K" } });
+  assert.equal(auto.requestBody.input.series_amount, "auto");
+  const reserved = plugin.extractUsage(driver(auto));
+  assert.equal(reserved.images, 10);
+  const task = queryCtx(KLING_T2I, { facts: reserved });
+  const data = { images: [1, 2, 3].map((i) => ({ url: "https://v3b.fal.media/files/" + i + ".png", content_type: "image/png", file_size: 1 })) };
+  assert.deepEqual(plugin.extractUsageOnComplete(task, { status: "SUCCESS" }, data), { images: 3, resolution: "4K", input_images: 0, layout: "image", units: 3 });
+  assert.equal(plugin.extractUsageOnComplete(task, { status: "SUCCESS", plugin_state: { billable_units: 3.5 } }, data).units, 3.5);
+  const element = { frontal_image_url: "https://a/f.png", reference_image_urls: ["https://a/r1.png", "data:image/png;base64,aGk="] };
+  const withElements = decodeNative({ model: KLING_I2I, input: { prompt: "x", image_urls: ["https://a/1.png", "https://a/2.png"], elements: [element, element] } });
+  assert.deepEqual(withElements.requestBody.input.elements, [element, element]);
+  assert.equal(plugin.extractUsage(driver(withElements)).input_images, 4);
+  const urls = (n) => Array.from({ length: n }, (_, i) => "https://a/" + i + ".png");
+  assert.throws(() => decodeNative({ model: KLING_I2I, input: { prompt: "x", image_urls: urls(4), elements: Array(7).fill(element) } }), /together take at most 10/);
+  assert.throws(() => decodeNative({ model: KLING_I2I, input: { prompt: "x", image_urls: urls(1), elements: Array(8).fill(element) } }), /at most 7 elements/);
+  assert.throws(() => decodeNative({ model: KLING_I2I, input: { prompt: "x", image_urls: urls(1), elements: [{ frontal_image_url: "https://a/f.png", reference_image_urls: urls(4) }] } }), /1 to 3 images/);
+  assert.throws(() => decodeNative({ model: KLING_I2I, input: { prompt: "x", image_urls: urls(1), elements: [{ frontal_image_url: "https://a/f.png", reference_image_urls: urls(1), name: "x" }] } }), /elements\[0\]\.name is not supported/);
+  assert.throws(() => decodeNative({ model: KLING_I2I, input: { prompt: "x" } }), /image_urls is required/);
+  assert.throws(() => decodeNative({ model: KLING_T2I, input: { prompt: "x", num_images: 10 } }), /num_images must be an integer from 1 to 9/);
+  assert.throws(() => decodeNative({ model: KLING_T2I, input: { prompt: "x", result_type: "series", series_amount: 1 } }), /series_amount must be an integer from 2 to 10/);
+  assert.throws(() => decodeNative({ model: KLING_T2I, input: { prompt: "x", result_type: "series", num_images: 2 } }), /num_images applies only when result_type is single/);
+  assert.throws(() => decodeNative({ model: KLING_T2I, input: { prompt: "x", series_amount: 3 } }), /series_amount applies only when result_type is series/);
+  assert.throws(() => decodeNative({ model: KLING_T2I, input: { prompt: "x", resolution: "1K" } }), /resolution must be one of 2K, 4K, 8K/);
+  assert.throws(() => decodeNative({ model: KLING_T2I, input: { prompt: "x", aspect_ratio: "5:4" } }), /aspect_ratio must be one of/);
+  assert.throws(() => decodeNative({ model: KLING_T2I, input: { prompt: "x", image_urls: urls(1) } }), /image_urls is not a supported input/);
+  assert.throws(() => decodeNative({ model: KLING_T2I, input: { prompt: "x", sync_mode: true } }), /sync_mode is not supported/);
+});
+
+test("kling long image: layouts, references and prices", () => {
+  const web = decodeNative({ model: LONG, input: { prompt: "a coffee site", style_image_url: "https://a/s.png" } });
+  assert.equal(web.action, "text_to_image");
+  assert.deepEqual(web.requestBody.input, { prompt: "a coffee site", style_image_url: "https://a/s.png", skill: "webpage", resolution: "1K" });
+  const webFacts = plugin.extractUsage(driver(web));
+  assert.deepEqual(webFacts, { images: 1, resolution: "1K", input_images: 1, layout: "webpage", units: 1 });
+  assert.ok(Math.abs(klingCost(webFacts) - 0.552) < 1e-12);
+  const shop = decodeNative({ model: LONG, input: { prompt: "a mug page", skill: "ecommerce", image_urls: ["https://a/1.png", "https://a/2.png"], resolution: "2k", length: "long" } });
+  const shopFacts = plugin.extractUsage(driver(shop));
+  assert.deepEqual(shopFacts, { images: 1, resolution: "2K", input_images: 2, layout: "ecommerce_long", units: 1 });
+  assert.ok(Math.abs(klingCost(shopFacts) - 0.868) < 1e-12);
+  assert.equal(decodeNative({ model: LONG, input: { prompt: "x", skill: "ecommerce", image_urls: ["https://a/1.png"] } }).requestBody.input.length, "medium");
+  // The long image is a single image object, not a list.
+  const data = { image: { url: "https://v3b.fal.media/files/long.png", content_type: "image/png" } };
+  assert.equal(plugin.parseTaskResult(queryCtx(LONG, { facts: shopFacts }), data, { status: 200, headers: {} }).status, "SUCCESS");
+  assert.deepEqual(plugin.extractUsageOnComplete(queryCtx(LONG, { facts: shopFacts }), { status: "SUCCESS" }, data), shopFacts);
+  assert.deepEqual(protocols.openai_image.render({}, { status: "SUCCESS", data: data }), { data: [{ url: "https://v3b.fal.media/files/long.png" }] });
+  assert.throws(() => decodeNative({ model: LONG, input: { prompt: "x", skill: "ecommerce" } }), /1 to 3 product images/);
+  assert.throws(() => decodeNative({ model: LONG, input: { prompt: "x", skill: "ecommerce", image_urls: ["https://a/1.png", "https://a/2.png", "https://a/3.png", "https://a/4.png"] } }), /1 to 3 product images/);
+  assert.throws(() => decodeNative({ model: LONG, input: { prompt: "x", skill: "ecommerce", image_urls: ["https://a/1.png"], subject_image_url: "https://a/s.png" } }), /applies only to skill webpage/);
+  assert.throws(() => decodeNative({ model: LONG, input: { prompt: "x", image_urls: ["https://a/1.png"] } }), /applies only to skill ecommerce/);
+  assert.throws(() => decodeNative({ model: LONG, input: { prompt: "x", length: "short" } }), /length applies only to skill ecommerce/);
+  assert.throws(() => decodeNative({ model: LONG, input: { prompt: "x", resolution: "4K" } }), /resolution must be one of 1K, 2K/);
+  assert.throws(() => decodeNative({ model: LONG, input: { prompt: "x", num_images: 2 } }), /num_images is not a supported input/);
+});
+
+test("kling image v4 on the OpenAI Images API", () => {
+  const gen = imageDecode({ model: KLING_T2I, prompt: "x", n: 3, size: "3840x2160", response_format: "b64_json" });
+  assert.deepEqual(gen.requestBody.input, { prompt: "x", num_images: 3, resolution: "4K", aspect_ratio: "16:9", result_type: "single" });
+  assert.equal(imageDecode({ model: KLING_T2I, prompt: "x", size: "1024x1024" }).requestBody.input.resolution, "2K");
+  assert.equal(imageDecode({ model: KLING_T2I, prompt: "x", size: "8192x4096" }).requestBody.input.resolution, "8K");
+  const series = imageDecode({ model: KLING_T2I, prompt: "x", result_type: "series", series_amount: 5 });
+  assert.equal(plugin.extractUsage(driver(series)).images, 5);
+  const edit = imageDecode({ model: KLING_I2I, prompt: "x", image: ["https://a/1.png", "https://a/2.png"], resolution: "8K" }, "edit");
+  assert.deepEqual(edit.requestBody.input.image_urls, ["https://a/1.png", "https://a/2.png"]);
+  assert.deepEqual(plugin.extractUsage(driver(edit)), { images: 1, resolution: "8K", input_images: 2, layout: "image", units: 1 });
+  const upload = protocols.openai_image.decodeRequest({
+    model: KLING_I2I,
+    operation: "edit",
+    body: { kind: "multipart", fields: { prompt: ["x"], n: ["2"] }, files: [{ ref: "request_file:image", field: "image", filename: "a.png", mimeType: "image/png", size: 3 }] },
+  });
+  assert.deepEqual(upload.requestBody.input.image_urls, [{ __fileRef: "request_file:image", encoding: "dataUrl", mimeType: "image/png" }]);
+  assert.equal(upload.requestBody.input.num_images, 2);
+  const long = imageDecode({ model: LONG, prompt: "x", n: 1, size: "1536x1024", skill: "ecommerce", length: "short", image_urls: ["https://a/1.png"] });
+  assert.deepEqual(long.requestBody.input, { prompt: "x", resolution: "2K", skill: "ecommerce", length: "short", image_urls: ["https://a/1.png"] });
+  assert.deepEqual(plugin.extractUsage(driver(long)), { images: 1, resolution: "2K", input_images: 1, layout: "ecommerce_short", units: 1 });
+  assert.throws(() => imageDecode({ model: LONG, prompt: "x", n: 2 }), /n must be an integer from 1 to 1/);
+  assert.throws(() => imageDecode({ model: KLING_T2I, prompt: "x", image: "https://a/1.png" }, "edit"), /does not edit images/);
+  assert.throws(() => imageDecode({ model: KLING_I2I, prompt: "x" }), /edits images/);
+  // FLUX.2 Pro renders one image and has no num_images: n = 1 is accepted.
+  assert.deepEqual(imageDecode({ model: "fal-ai/flux-2-pro", prompt: "x", n: 1 }).requestBody.input, { prompt: "x", image_size: "landscape_4_3" });
+});
+
+test("kling image v4 through another gateway settles on the delivered images", () => {
+  const intent = decodeNative({ model: KLING_I2I, input: { prompt: "x", image_urls: ["https://a/1.png"], num_images: 2, resolution: "4K" } });
+  const ctx = driver(intent, viaGW);
+  const built = plugin.buildSubmitRequest(ctx);
+  assert.equal(built.url, GW_PREFIX + "/fal/requests");
+  assert.deepEqual(built.body, { model: KLING_I2I, input: { prompt: "x", image_urls: ["https://a/1.png"], num_images: 2, resolution: "4K", result_type: "single" } });
+  assert.equal(built.headers.Authorization, "Bearer sk-gateway");
+  const reserved = plugin.extractUsage(ctx);
+  assert.deepEqual(reserved, { images: 2, resolution: "4K", input_images: 1, layout: "image", units: 2 });
+  const reply = { request_id: "task_mid", status: "COMPLETED", response: { images: [{ url: GW + "/v1/tasks/task_mid/artifacts/image-1/content?access=x", content_type: "image/png" }] } };
+  const task = queryCtx(KLING_I2I, { facts: reserved }, viaGW);
+  assert.equal(plugin.parseTaskResult(task, reply, { status: 200, headers: {} }).status, "SUCCESS");
+  assert.deepEqual(plugin.extractUsageOnComplete(task, { status: "SUCCESS" }, reply), { images: 1, resolution: "4K", input_images: 1, layout: "image", units: 1 });
 });
