@@ -89,8 +89,8 @@ test("profiles cover every curated model and examples are complete vectors", () 
   for (const example of meta.usageExamples) assert.deepEqual(Object.keys(example.facts), Object.keys(meta.usageSchema));
   const image = meta.protocols.find((p) => p.name === "openai_image").models;
   const video = meta.protocols.find((p) => p.name === "openai_video").models;
-  assert.deepEqual(image, meta.usageProfiles[0].models.concat(meta.usageProfiles[1].models, meta.usageProfiles[2].models));
-  assert.deepEqual(video, meta.usageProfiles[3].models);
+  assert.deepEqual(image, meta.usageProfiles[0].models.concat(meta.usageProfiles[1].models, meta.usageProfiles[2].models, meta.usageProfiles[3].models));
+  assert.deepEqual(video, meta.usageProfiles[4].models);
   // Kling Image V4 and its long image share one schema; each profile has its own price examples.
   assert.deepEqual(meta.usageProfiles[1].schema, meta.usageProfiles[2].schema);
 });
@@ -628,4 +628,166 @@ test("kling image v4 through another gateway settles on the delivered images", (
   const task = queryCtx(KLING_I2I, { facts: reserved }, viaGW);
   assert.equal(plugin.parseTaskResult(task, reply, { status: 200, headers: {} }).status, "SUCCESS");
   assert.deepEqual(plugin.extractUsageOnComplete(task, { status: "SUCCESS" }, reply), { images: 1, resolution: "4K", input_images: 1, layout: "image", units: 1 });
+});
+
+const FLUX31 = "blackforestlabs/flux-3.1/text-to-image";
+const FLUX31_EDIT = "blackforestlabs/flux-3.1/edit-image";
+const FLUX31_FAST = "blackforestlabs/flux-3.1/fast/text-to-image";
+const FLUX31_FAST_EDIT = "blackforestlabs/flux-3.1/fast/edit-image";
+const FLUX31_MODELS = [FLUX31, FLUX31_EDIT, FLUX31_FAST, FLUX31_FAST_EDIT];
+// fal's list prices per image by resolution (llms.txt of each endpoint).
+const FLUX31_PRICE = { standard: { "1K": 0.03, "2K": 0.06, "4K": 0.28 }, fast: { "1K": 0.015, "2K": 0.04, "4K": 0.11 } };
+const flux31Tier = (model) => FLUX31_PRICE[model.includes("/fast/") ? "fast" : "standard"];
+const flux31Expression = (p) => `u("resolution") == "4K" ? tier("4K", u("images") * ${p["4K"]}) : u("resolution") == "2K" ? tier("2K", u("images") * ${p["2K"]}) : tier("1K", u("images") * ${p["1K"]})`;
+const box = { x_min: 0.1, y_min: 0.2, x_max: 0.6, y_max: 0.9 };
+
+test("flux 3.1: profile, explicit resolution and per-image facts", () => {
+  const profile = meta.usageProfiles.find((p) => p.models.includes(FLUX31));
+  assert.deepEqual(profile.models, FLUX31_MODELS);
+  assert.deepEqual(Object.keys(profile.schema), ["images", "resolution", "units"]);
+  assert.deepEqual(profile.schema.resolution.enum, ["1K", "2K", "4K"]);
+  for (const model of FLUX31_MODELS) assert.ok(meta.models.includes(model) && meta.protocols[0].models.includes(model), model);
+  const plain = decodeNative({ model: FLUX31, input: { prompt: "x" } });
+  assert.equal(plain.action, "text_to_image");
+  const built = plugin.buildSubmitRequest(driver(plain));
+  assert.equal(built.url, BASE + "/" + FLUX31);
+  assert.deepEqual(built.body, { prompt: "x", resolution: "1k" });
+  assert.equal(built.headers.Authorization, "Key " + KEY);
+  assert.deepEqual(plugin.extractUsage(driver(plain)), { images: 1, resolution: "1K", units: 1 });
+  const full = decodeNative({
+    model: FLUX31_FAST,
+    input: { prompt: "a <fox>", aspect_ratio: "21:9", resolution: "4K", version: "latest", safety_tolerance: "3", output_format: "PNG", enable_prompt_expansion: "true", sync_mode: false, bounding_boxes: [{ label: "fox", description: "a red fox", box: box }] },
+  });
+  assert.deepEqual(full.requestBody.input, { prompt: "a <fox>", aspect_ratio: "21:9", resolution: "4k", version: "latest", safety_tolerance: 3, output_format: "png", enable_prompt_expansion: true, bounding_boxes: [{ label: "fox", description: "a red fox", box: box }] });
+  assert.equal(plugin.buildSubmitRequest(driver(full)).url, BASE + "/" + FLUX31_FAST);
+  assert.deepEqual(plugin.extractUsage(driver(full)), { images: 1, resolution: "4K", units: 1 });
+  assert.equal(plugin.extractUsage(Object.assign(driver(full), { usagePurpose: "billing_ratios" })), null);
+  // The queue app is owner/app: blackforestlabs/flux-3.1 for every variant.
+  const parsed = plugin.parseSubmitResponse(driver(full), { statusCode: 200, headers: {}, body: { request_id: "r1", status_url: BASE + "/blackforestlabs/flux-3.1/requests/r1/status" } });
+  assert.equal(parsed.state.app, "/blackforestlabs/flux-3.1");
+  assert.deepEqual(parsed.state.facts, { images: 1, resolution: "4K", units: 1 });
+});
+
+test("flux 3.1: README expressions match fal's per-image prices", () => {
+  for (const name of ["README.md", "README.zh-CN.md"]) {
+    const readme = readFileSync(new URL("../" + name, import.meta.url), "utf8");
+    assert.ok(readme.includes(flux31Expression(FLUX31_PRICE.standard)), name + " standard");
+    assert.ok(readme.includes(flux31Expression(FLUX31_PRICE.fast)), name + " fast");
+  }
+  for (const model of FLUX31_MODELS) {
+    for (const resolution of ["1k", "2k", "4k"]) {
+      const input = { prompt: "x", resolution: resolution };
+      if (model.endsWith("edit-image")) input.image_urls = ["https://a/1.png", "https://a/2.png"];
+      const facts = plugin.extractUsage(driver(decodeNative({ model: model, input: input })));
+      assert.equal(facts.images * flux31Tier(model)[facts.resolution], flux31Tier(model)[resolution.toUpperCase()]);
+    }
+  }
+});
+
+test("flux 3.1 edit: references and layout boxes", () => {
+  const urls = (n) => Array.from({ length: n }, (_, i) => "https://a/" + i + ".png");
+  const edit = decodeNative({
+    model: FLUX31_EDIT,
+    input: { prompt: "move <dragon>", image_urls: urls(2), resolution: "2k", bounding_boxes: [{ label: "dragon", description: "the dragon", source_image_index: 1, source_box: box, target_box: box }, { description: "a new lamp", box: box, label: null }] },
+  });
+  assert.equal(edit.action, "image_edit");
+  assert.deepEqual(edit.requestBody.input.bounding_boxes, [{ label: "dragon", description: "the dragon", source_box: box, target_box: box, source_image_index: 1 }, { description: "a new lamp", box: box }]);
+  // Reference images do not change fal's price.
+  assert.deepEqual(plugin.extractUsage(driver(edit)), { images: 1, resolution: "2K", units: 1 });
+  assert.deepEqual(decodeNative({ model: FLUX31_FAST_EDIT, input: { prompt: "x", image_urls: urls(10) } }).requestBody.input.image_urls, urls(10));
+  const bad = (input, pattern, model) => assert.throws(() => decodeNative({ model: model || FLUX31_EDIT, input: Object.assign({ prompt: "x", image_urls: urls(1) }, input) }), pattern);
+  bad({ image_urls: urls(11) }, /image_urls takes at most 10 images/);
+  bad({ image_urls: [] }, /image_urls is required/);
+  bad({ image_urls: ["ftp://a/1.png"] }, /image_urls\[0\] must be an http\(s\) URL or a data URI/);
+  bad({ bounding_boxes: [{ description: "x", source_image_index: 1, source_box: box }] }, /source_image_index must be an integer from 0 to 0/);
+  bad({ bounding_boxes: [{ description: "x", source_box: box }] }, /source_box requires source_image_index/);
+  bad({ bounding_boxes: [{ description: "x", box: { x_min: 0, y_min: 0, x_max: 1.5, y_max: 1 } }] }, /box\.x_max must be a number from 0 to 1/);
+  bad({ bounding_boxes: [{ description: "x", box: Object.assign({ z: 1 }, box) }] }, /box\.z is not supported/);
+  bad({ bounding_boxes: [{ box: box }] }, /description is required/);
+  bad({ bounding_boxes: [{ description: "x".repeat(501), box: box }] }, /at most 500 characters/);
+  bad({ bounding_boxes: [{ description: "x", label: "1fox", box: box }] }, /label must start with a letter/);
+  bad({ bounding_boxes: Array(33).fill({ description: "x", box: box }) }, /at most 32 boxes/);
+  bad({ bounding_boxes: {} }, /bounding_boxes must be an array/);
+  bad({ num_images: 2 }, /num_images is not a supported input/);
+});
+
+test("flux 3.1 text to image: limits", () => {
+  const bad = (input, pattern) => assert.throws(() => decodeNative({ model: FLUX31, input: Object.assign({ prompt: "x" }, input) }), pattern);
+  bad({ prompt: "" }, /prompt is required/);
+  bad({ prompt: ["x"] }, /prompt is required/);
+  bad({ image_urls: ["https://a/1.png"] }, /image_urls is not a supported input/);
+  bad({ seed: 1 }, /seed is not a supported input/);
+  bad({ resolution: "8k" }, /resolution must be one of 1k, 2k, 4k/);
+  bad({ aspect_ratio: "4:1" }, /aspect_ratio must be one of/);
+  bad({ safety_tolerance: 5 }, /safety_tolerance must be an integer from 0 to 4/);
+  bad({ output_format: "webp" }, /output_format must be one of jpeg, png/);
+  bad({ version: "2026-12-01" }, /version must be one of latest/);
+  bad({ enable_prompt_expansion: "yes" }, /enable_prompt_expansion must be true or false/);
+  bad({ sync_mode: true }, /sync_mode is not supported/);
+  bad({ bounding_boxes: [{ description: "x" }] }, /box is required/);
+  bad({ bounding_boxes: [{ description: "x", box: box, source_image_index: 0 }] }, /source_image_index is not supported/);
+});
+
+test("flux 3.1 on the OpenAI Images API", () => {
+  const gen = imageDecode({ model: FLUX31, prompt: "x", n: 1, size: "3840x2160", response_format: "b64_json", output_format: "jpg" });
+  assert.deepEqual(gen.requestBody.input, { prompt: "x", output_format: "jpeg", resolution: "4k", aspect_ratio: "16:9" });
+  assert.equal(imageDecode({ model: FLUX31, prompt: "x", size: "1024x1024" }).requestBody.input.resolution, "1k");
+  assert.deepEqual(imageDecode({ model: FLUX31_FAST, prompt: "x", size: "1536x2048" }).requestBody.input, { prompt: "x", resolution: "2k", aspect_ratio: "3:4" });
+  assert.deepEqual(imageDecode({ model: FLUX31, prompt: "x", size: "2048x1024", resolution: "4k", aspect_ratio: "auto" }).requestBody.input, { prompt: "x", aspect_ratio: "auto", resolution: "4k" });
+  assert.deepEqual(imageDecode({ model: FLUX31, prompt: "x", size: "auto" }).requestBody.input, { prompt: "x", resolution: "1k" });
+  const layout = imageDecode({ model: FLUX31, prompt: "a <fox>", bounding_boxes: [{ label: "fox", description: "a fox", box: box }], enable_prompt_expansion: true });
+  assert.deepEqual(layout.requestBody.input.bounding_boxes, [{ label: "fox", description: "a fox", box: box }]);
+  assert.equal(layout.requestBody.input.enable_prompt_expansion, true);
+  const edit = imageDecode({ model: FLUX31_EDIT, prompt: "x", image: ["https://a/1.png", "https://a/2.png"], resolution: "2K" }, "edit");
+  assert.equal(edit.action, "image_edit");
+  assert.deepEqual(edit.requestBody.input, { prompt: "x", resolution: "2k", image_urls: ["https://a/1.png", "https://a/2.png"] });
+  const upload = protocols.openai_image.decodeRequest({
+    model: FLUX31_FAST_EDIT,
+    operation: "edit",
+    body: { kind: "multipart", fields: { prompt: ["x"], size: ["1024x1536"] }, files: [{ ref: "request_file:image", field: "image[]", filename: "a.png", mimeType: "image/PNG", size: 3 }] },
+  });
+  assert.deepEqual(upload.requestBody.input, { prompt: "x", resolution: "2k", aspect_ratio: "2:3", image_urls: [{ __fileRef: "request_file:image", encoding: "dataUrl", mimeType: "image/png" }] });
+  assert.throws(() => imageDecode({ model: FLUX31, prompt: "x", n: 2 }), /n must be an integer from 1 to 1/);
+  assert.throws(() => imageDecode({ model: FLUX31, prompt: "x", image: "https://a/1.png" }, "edit"), /does not edit images/);
+  assert.throws(() => imageDecode({ model: FLUX31_EDIT, prompt: "x" }), /edits images/);
+  assert.throws(() => imageDecode({ model: FLUX31_EDIT, prompt: "x", image: Array.from({ length: 11 }, (_, i) => "https://a/" + i + ".png") }, "edit"), /at most 10 images/);
+});
+
+test("flux 3.1: result, settlement and artifacts", () => {
+  const reserved = { images: 1, resolution: "2K", units: 1 };
+  const task = queryCtx(FLUX31_EDIT, { facts: reserved });
+  const data = { images: [{ url: "https://v3b.fal.media/files/f31.jpg", content_type: "image/jpeg", width: 2048, height: 2048 }] };
+  const parsed = plugin.parseTaskResult(task, data, { status: 200, headers: { "x-fal-billable-units": "1" } });
+  assert.deepEqual(parsed, { status: "SUCCESS", progress: "100%", state: { facts: reserved, billable_units: 1 } });
+  assert.deepEqual(plugin.extractUsageOnComplete(task, { status: "SUCCESS", plugin_state: parsed.state }, data), reserved);
+  assert.equal(plugin.parseTaskResult(task, { images: [] }, { status: 200, headers: {} }).status, "FAILURE");
+  assert.deepEqual(plugin.listArtifacts({ status: "SUCCESS", data: data }), [{ key: "image-1", type: "image", mimeType: "image/jpeg" }]);
+  assert.deepEqual(protocols.openai_image.render({}, { status: "SUCCESS", data: data }), { data: [{ url: "https://v3b.fal.media/files/f31.jpg" }] });
+  // A placeholder slot mapped to FLUX 3.1 is checked and reserved the same way.
+  const slot = decodeNative({ model: "fal-endpoint-3", input: { prompt: "x", resolution: "4k" } });
+  assert.deepEqual(plugin.extractUsage(driver(slot, { upstreamModel: FLUX31_FAST })), { images: 1, resolution: "4K", units: 1 });
+});
+
+test("flux 3.1 through another gateway settles on the delivered image", () => {
+  const intent = decodeNative({ model: FLUX31_FAST_EDIT, input: { prompt: "x", image_urls: ["https://a/1.png"], resolution: "4k" } });
+  const ctx = driver(intent, viaGW);
+  const built = plugin.buildSubmitRequest(ctx);
+  assert.equal(built.url, GW_PREFIX + "/fal/requests");
+  assert.deepEqual(built.body, { model: FLUX31_FAST_EDIT, input: { prompt: "x", image_urls: ["https://a/1.png"], resolution: "4k" } });
+  assert.equal(built.headers.Authorization, "Bearer sk-gateway");
+  const reserved = plugin.extractUsage(ctx);
+  assert.deepEqual(reserved, { images: 1, resolution: "4K", units: 1 });
+  const reply = { request_id: "task_mid", status: "COMPLETED", response: { images: [{ url: GW + "/v1/tasks/task_mid/artifacts/image-1/content?access=x", content_type: "image/jpeg" }] } };
+  const task = queryCtx(FLUX31_FAST_EDIT, { facts: reserved }, viaGW);
+  assert.equal(plugin.parseTaskResult(task, reply, { status: 200, headers: {} }).status, "SUCCESS");
+  assert.deepEqual(plugin.extractUsageOnComplete(task, { status: "SUCCESS" }, reply), reserved);
+});
+
+test("flux 3.1 hooks do not mutate their arguments", () => {
+  const body = deepFreeze({ model: FLUX31_EDIT, input: { prompt: "x", image_urls: ["https://a/1.png"], resolution: "2K", bounding_boxes: [{ description: "x", source_image_index: 0, source_box: box, target_box: box }] } });
+  const intent = native.submitRequest(deepFreeze({ method: "POST", path: "/fal/requests", params: {}, query: {}, requestHeaders: {}, body: { kind: "json", value: body } }));
+  const ctx = deepFreeze(driver(intent));
+  plugin.buildSubmitRequest(ctx);
+  plugin.extractUsage(ctx);
+  imageDecode(deepFreeze({ model: FLUX31, prompt: "x", size: "2048x2048", bounding_boxes: [{ description: "x", box: box }] }));
 });

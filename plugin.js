@@ -44,6 +44,10 @@ const IMAGE_ENDPOINTS = {
   "kling/v4/text-to-image": { family: "kling4", edit: false, maxImages: 9, keys: ["prompt", "result_type", "num_images", "series_amount", "resolution", "aspect_ratio"] },
   "kling/v4/image-to-image": { family: "kling4", edit: true, maxImages: 9, maxInputs: 10, keys: ["prompt", "image_urls", "elements", "result_type", "num_images", "series_amount", "resolution", "aspect_ratio"] },
   "kling/v4/long-image": { family: "kling4long", edit: false, maxImages: 1, keys: ["prompt", "skill", "image_urls", "style_image_url", "subject_image_url", "length", "resolution"] },
+  "blackforestlabs/flux-3.1/text-to-image": { family: "flux31", edit: false, maxImages: 1, keys: ["prompt", "aspect_ratio", "bounding_boxes", "version", "safety_tolerance", "resolution", "output_format", "enable_prompt_expansion"] },
+  "blackforestlabs/flux-3.1/edit-image": { family: "flux31", edit: true, maxImages: 1, maxInputs: 10, keys: ["prompt", "image_urls", "aspect_ratio", "bounding_boxes", "version", "safety_tolerance", "resolution", "output_format", "enable_prompt_expansion"] },
+  "blackforestlabs/flux-3.1/fast/text-to-image": { family: "flux31", edit: false, maxImages: 1, keys: ["prompt", "aspect_ratio", "bounding_boxes", "version", "safety_tolerance", "resolution", "output_format", "enable_prompt_expansion"] },
+  "blackforestlabs/flux-3.1/fast/edit-image": { family: "flux31", edit: true, maxImages: 1, maxInputs: 10, keys: ["prompt", "image_urls", "aspect_ratio", "bounding_boxes", "version", "safety_tolerance", "resolution", "output_format", "enable_prompt_expansion"] },
 };
 // Kling Image V4: aspect ratios, resolutions and limits of fal's schema. A
 // series of images is 2 to 10 images, or as many as the model picks
@@ -56,6 +60,15 @@ const KLING_SERIES_MAX = 10;
 const KLING_MAX_REFERENCES = 10;
 const KLING_MAX_ELEMENTS = 7;
 const LONG_IMAGE_MAX_PRODUCTS = 3;
+// FLUX 3.1 (Black Forest Labs), standard and fast: one image per request,
+// priced by its resolution tier only (aspect ratio and reference images do
+// not change the price). Up to 32 layout boxes, up to 10 reference images.
+const FLUX31_RATIOS = ["auto", "21:9", "2:1", "16:9", "3:2", "7:5", "4:3", "5:4", "1:1", "4:5", "3:4", "5:7", "2:3", "9:16", "1:2"];
+const FLUX31_RESOLUTIONS = ["1k", "2k", "4k"];
+const FLUX31_MAX_BOXES = 32;
+const FLUX31_BOX_SIDES = ["x_min", "y_min", "x_max", "y_max"];
+const FLUX31_BOX_TEXT = 500;
+const FLUX31_LABEL = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 // Curated video endpoints. duration is {format, min, max, values, default}:
 // "string" sends "5", "int" sends 5, "suffix" sends "8s". resolution lists
@@ -91,7 +104,7 @@ export const meta = {
     "en": "Run fal.ai model endpoints through fal's queue API, with OpenAI-compatible image and video entry points for popular image and video models",
     "zh": "通过 fal 队列接口调用 fal.ai 模型端点，并为常用图片和视频模型提供 OpenAI 兼容的图片与视频入口"
   },
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": {
     "name": "ByAiden",
     "url": "https://github.com/ByAiden"
@@ -112,6 +125,10 @@ export const meta = {
     "kling/v4/text-to-image",
     "kling/v4/image-to-image",
     "kling/v4/long-image",
+    "blackforestlabs/flux-3.1/text-to-image",
+    "blackforestlabs/flux-3.1/edit-image",
+    "blackforestlabs/flux-3.1/fast/text-to-image",
+    "blackforestlabs/flux-3.1/fast/edit-image",
     "fal-ai/kling-video/v3/pro/text-to-video",
     "fal-ai/kling-video/v3/pro/image-to-video",
     "kling/v4/text-to-video",
@@ -466,6 +483,65 @@ export const meta = {
     },
     {
       "models": [
+        "blackforestlabs/flux-3.1/text-to-image",
+        "blackforestlabs/flux-3.1/edit-image",
+        "blackforestlabs/flux-3.1/fast/text-to-image",
+        "blackforestlabs/flux-3.1/fast/edit-image"
+      ],
+      "schema": {
+        "images": {
+          "type": "number",
+          "unit": "count",
+          "unitLabel": {
+            "en": "image",
+            "zh": "张"
+          },
+          "description": {
+            "en": "Output image unit price",
+            "zh": "输出图片单价"
+          }
+        },
+        "resolution": {
+          "enum": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "description": {
+            "en": "Output image resolution",
+            "zh": "输出图片分辨率"
+          }
+        },
+        "units": {
+          "type": "number",
+          "unit": "credit",
+          "description": {
+            "en": "fal billing unit price",
+            "zh": "fal 计费单位单价"
+          }
+        }
+      },
+      "examples": [
+        {
+          "label": "FLUX 3.1 1K",
+          "facts": {
+            "images": 1,
+            "resolution": "1K",
+            "units": 1
+          }
+        },
+        {
+          "label": "FLUX 3.1 Fast edit 4K",
+          "facts": {
+            "images": 1,
+            "resolution": "4K",
+            "units": 1
+          }
+        }
+      ]
+    },
+    {
+      "models": [
         "fal-ai/kling-video/v3/pro/text-to-video",
         "fal-ai/kling-video/v3/pro/image-to-video",
         "kling/v4/text-to-video",
@@ -584,7 +660,11 @@ export const meta = {
         "bytedance/seedream/v5/pro/edit",
         "kling/v4/text-to-image",
         "kling/v4/image-to-image",
-        "kling/v4/long-image"
+        "kling/v4/long-image",
+        "blackforestlabs/flux-3.1/text-to-image",
+        "blackforestlabs/flux-3.1/edit-image",
+        "blackforestlabs/flux-3.1/fast/text-to-image",
+        "blackforestlabs/flux-3.1/fast/edit-image"
       ]
     },
     {
@@ -611,7 +691,7 @@ export const meta = {
 
 // The gateway reads the manifest statically, so the code below uses these copies of its values.
 const PLUGIN_KEY = "byaiden_fal";
-const MODEL_IDS = ["fal-ai/flux/dev","fal-ai/flux/schnell","fal-ai/flux-2-pro","fal-ai/flux-2-pro/edit","fal-ai/nano-banana-pro","fal-ai/nano-banana-pro/edit","fal-ai/bytedance/seedream/v4.5/text-to-image","fal-ai/bytedance/seedream/v4.5/edit","bytedance/seedream/v5/pro/text-to-image","bytedance/seedream/v5/pro/edit","kling/v4/text-to-image","kling/v4/image-to-image","kling/v4/long-image","fal-ai/kling-video/v3/pro/text-to-video","fal-ai/kling-video/v3/pro/image-to-video","kling/v4/text-to-video","kling/v4/image-to-video","alibaba/wan-3.0/text-to-video","alibaba/wan-3.0/image-to-video","minimax/h3/text-to-video","minimax/h3/image-to-video","google/gemini-omni-flash/v1.2/text-to-video","google/gemini-omni-flash/v1.2/image-to-video","fal-ai/veo3.1","fal-ai/veo3.1/image-to-video","xai/grok-imagine-video/v1.5/text-to-video","xai/grok-imagine-video/v1.5/image-to-video","fal-endpoint-1","fal-endpoint-2","fal-endpoint-3","fal-endpoint-4","fal-endpoint-5","fal-endpoint-6","fal-endpoint-7","fal-endpoint-8","fal-endpoint-9","fal-endpoint-10"];
+const MODEL_IDS = ["fal-ai/flux/dev","fal-ai/flux/schnell","fal-ai/flux-2-pro","fal-ai/flux-2-pro/edit","fal-ai/nano-banana-pro","fal-ai/nano-banana-pro/edit","fal-ai/bytedance/seedream/v4.5/text-to-image","fal-ai/bytedance/seedream/v4.5/edit","bytedance/seedream/v5/pro/text-to-image","bytedance/seedream/v5/pro/edit","kling/v4/text-to-image","kling/v4/image-to-image","kling/v4/long-image","blackforestlabs/flux-3.1/text-to-image","blackforestlabs/flux-3.1/edit-image","blackforestlabs/flux-3.1/fast/text-to-image","blackforestlabs/flux-3.1/fast/edit-image","fal-ai/kling-video/v3/pro/text-to-video","fal-ai/kling-video/v3/pro/image-to-video","kling/v4/text-to-video","kling/v4/image-to-video","alibaba/wan-3.0/text-to-video","alibaba/wan-3.0/image-to-video","minimax/h3/text-to-video","minimax/h3/image-to-video","google/gemini-omni-flash/v1.2/text-to-video","google/gemini-omni-flash/v1.2/image-to-video","fal-ai/veo3.1","fal-ai/veo3.1/image-to-video","xai/grok-imagine-video/v1.5/text-to-video","xai/grok-imagine-video/v1.5/image-to-video","fal-endpoint-1","fal-endpoint-2","fal-endpoint-3","fal-endpoint-4","fal-endpoint-5","fal-endpoint-6","fal-endpoint-7","fal-endpoint-8","fal-endpoint-9","fal-endpoint-10"];
 
 function trimmed(value) {
   return String(value === undefined || value === null ? "" : value).trim();
@@ -681,9 +761,13 @@ function klingImage(model) {
   return !!IMAGE_ENDPOINTS[model] && /^kling4/.test(IMAGE_ENDPOINTS[model].family);
 }
 
+function flux31Image(model) {
+  return !!IMAGE_ENDPOINTS[model] && IMAGE_ENDPOINTS[model].family === "flux31";
+}
+
 function profileKind(identity) {
   for (const name of [identity.upstreamModel, identity.model].map(trimmed)) {
-    if (IMAGE_ENDPOINTS[name]) return klingImage(name) ? "kling_image" : "image";
+    if (IMAGE_ENDPOINTS[name]) return klingImage(name) ? "kling_image" : flux31Image(name) ? "flux31_image" : "image";
     if (VIDEO_ENDPOINTS[name]) return "video";
     if (name && MODEL_IDS.includes(name)) return "units";
   }
@@ -948,6 +1032,88 @@ function longImageRequest(input) {
   return { input: input, facts: { images: 1, resolution: input.resolution, input_images: references, layout: layout, units: 1 } };
 }
 
+// A FLUX 3.1 layout box: fractions of the image from (0, 0) at the top left.
+function flux31Box(value, name) {
+  const box = plainObject(value);
+  if (!box) throw new Error(name + " must be an object with x_min, y_min, x_max and y_max");
+  for (const key of Object.keys(box)) {
+    if (!FLUX31_BOX_SIDES.includes(key)) throw new Error(name + "." + key + " is not supported");
+  }
+  const out = {};
+  for (const key of FLUX31_BOX_SIDES) {
+    const side = box[key];
+    if (typeof side !== "number" || !Number.isFinite(side) || side < 0 || side > 1) throw new Error(name + "." + key + " must be a number from 0 to 1");
+    out[key] = side;
+  }
+  return out;
+}
+
+// One entry of FLUX 3.1 bounding_boxes. Text to image places new objects
+// (description and box); edit also keeps, moves, resizes or removes objects
+// of a reference image (source_image_index with source_box / target_box).
+function flux31BoundingBox(value, index, edit, references) {
+  const name = "bounding_boxes[" + index + "]";
+  const entry = plainObject(value);
+  if (!entry) throw new Error(name + " must be an object");
+  const allowed = edit ? ["label", "description", "box", "source_image_index", "source_box", "target_box"] : ["label", "description", "box"];
+  for (const key of Object.keys(entry)) {
+    if (!allowed.includes(key)) throw new Error(name + "." + key + " is not supported");
+  }
+  if (typeof entry.description !== "string" || !entry.description.trim()) throw new Error(name + ".description is required");
+  if (entry.description.length > FLUX31_BOX_TEXT) throw new Error(name + ".description takes at most " + FLUX31_BOX_TEXT + " characters");
+  const out = {};
+  if (present(entry.label)) {
+    if (typeof entry.label !== "string" || !FLUX31_LABEL.test(entry.label)) throw new Error(name + ".label must start with a letter and hold only letters, digits and underscores, at most 64 characters");
+    out.label = entry.label;
+  }
+  out.description = entry.description;
+  if (!edit && !present(entry.box)) throw new Error(name + ".box is required");
+  for (const key of ["box", "source_box", "target_box"]) {
+    if (present(entry[key])) out[key] = flux31Box(entry[key], name + "." + key);
+  }
+  if (present(entry.source_image_index)) out.source_image_index = integerValue(entry.source_image_index, name + ".source_image_index", 0, references - 1);
+  if (present(out.source_box) && !present(out.source_image_index)) throw new Error(name + ".source_box requires source_image_index");
+  return out;
+}
+
+// FLUX 3.1 on fal: one image per request at the resolution tier, sent
+// explicitly (fal's default is 1k). sync_mode stays off so the result is
+// read from the queue.
+function flux31Request(model, source) {
+  const spec = IMAGE_ENDPOINTS[model];
+  rejectQueueOverrides(source);
+  const input = {};
+  for (const key of Object.keys(source)) {
+    if (key === "sync_mode") continue;
+    if (!spec.keys.includes(key)) throw new Error(key + " is not a supported input of " + model);
+    input[key] = copy(source[key]);
+  }
+  if (typeof input.prompt !== "string" || !input.prompt.trim()) throw new Error("prompt is required");
+  let references = 0;
+  if (spec.edit) {
+    if (!Array.isArray(input.image_urls) || !input.image_urls.length) throw new Error("image_urls is required on " + model);
+    if (input.image_urls.length > spec.maxInputs) throw new Error("image_urls takes at most " + spec.maxInputs + " images on " + model);
+    input.image_urls = input.image_urls.map(function (url, index) {
+      return mediaURL(url, "image_urls[" + index + "]");
+    });
+    references = input.image_urls.length;
+  }
+  if (present(input.bounding_boxes)) {
+    if (!Array.isArray(input.bounding_boxes)) throw new Error("bounding_boxes must be an array");
+    if (input.bounding_boxes.length > FLUX31_MAX_BOXES) throw new Error("bounding_boxes takes at most " + FLUX31_MAX_BOXES + " boxes");
+    input.bounding_boxes = input.bounding_boxes.map(function (box, index) {
+      return flux31BoundingBox(box, index, spec.edit, references);
+    });
+  }
+  if (present(input.version)) input.version = enumValue(input.version, "version", ["latest"]);
+  if (present(input.aspect_ratio)) input.aspect_ratio = enumValue(input.aspect_ratio, "aspect_ratio", FLUX31_RATIOS);
+  if (present(input.safety_tolerance)) input.safety_tolerance = integerValue(input.safety_tolerance, "safety_tolerance", 0, 4);
+  if (present(input.output_format)) input.output_format = enumValue(input.output_format, "output_format", ["jpeg", "png"]);
+  if (present(input.enable_prompt_expansion)) input.enable_prompt_expansion = booleanValue(input.enable_prompt_expansion, "enable_prompt_expansion");
+  input.resolution = present(input.resolution) ? enumValue(input.resolution, "resolution", FLUX31_RESOLUTIONS) : "1k";
+  return { input: input, facts: { images: 1, resolution: input.resolution.toUpperCase(), units: 1 } };
+}
+
 function durationSeconds(value, spec) {
   const text = typeof value === "number" ? String(value) : trimmed(value).toLowerCase().replace(/s$/, "");
   if (!/^\d+$/.test(text)) throw new Error("duration must be a whole number of seconds");
@@ -1032,6 +1198,7 @@ function falRequest(model, source) {
   const input = plainObject(source);
   if (!input) throw new Error("input must be an object");
   if (klingImage(model)) return klingImageRequest(model, input);
+  if (flux31Image(model)) return flux31Request(model, input);
   if (IMAGE_ENDPOINTS[model]) return imageRequest(model, input);
   if (VIDEO_ENDPOINTS[model]) return videoRequest(model, input);
   return genericRequest(input);
@@ -1046,6 +1213,10 @@ function profileFacts(kind, facts) {
   if (kind === "kling_image") {
     if (present(facts.layout)) return facts;
     return { images: 1, resolution: "2K", input_images: 0, layout: "image", units: facts.units };
+  }
+  if (kind === "flux31_image") {
+    if (present(facts.resolution)) return facts;
+    return { images: 1, resolution: "1K", units: facts.units };
   }
   if (kind === "video") {
     if (present(facts.seconds)) return facts;
@@ -1441,7 +1612,7 @@ export function extractUsageOnComplete(task, result, data) {
       facts.units = imageUnits(model, facts);
     }
   }
-  if (kind === "kling_image" && IMAGE_ENDPOINTS[model]) {
+  if ((kind === "kling_image" || kind === "flux31_image") && IMAGE_ENDPOINTS[model]) {
     const delivered = artifactEntries(data).filter(function (entry) {
       return entry.type === "image";
     }).length;
@@ -1531,7 +1702,7 @@ function openAIImage(value) {
 }
 
 // fal fields an OpenAI request may also carry, passed on as they are.
-const IMAGE_PASSTHROUGH = ["seed", "aspect_ratio", "resolution", "image_size", "output_format", "enable_web_search", "safety_tolerance", "negative_prompt", "guidance_scale", "num_inference_steps", "enable_safety_checker", "max_images", "num_images", "enhance_prompt_mode", "watermark", "thinking_level", "system_prompt", "acceleration", "result_type", "series_amount", "elements", "skill", "length", "style_image_url", "subject_image_url", "image_urls"];
+const IMAGE_PASSTHROUGH = ["seed", "aspect_ratio", "resolution", "image_size", "output_format", "enable_web_search", "safety_tolerance", "negative_prompt", "guidance_scale", "num_inference_steps", "enable_safety_checker", "max_images", "num_images", "enhance_prompt_mode", "watermark", "thinking_level", "system_prompt", "acceleration", "result_type", "series_amount", "elements", "skill", "length", "style_image_url", "subject_image_url", "image_urls", "bounding_boxes", "enable_prompt_expansion", "version"];
 const VIDEO_PASSTHROUGH = ["duration", "resolution", "aspect_ratio", "generate_audio", "audio", "negative_prompt", "seed", "end_image_url", "image_url", "start_image_url", "cfg_scale", "shot_type", "enable_safety_checker", "enable_prompt_expansion", "auto_fix", "prompt_expansion_mode"];
 
 // The OpenAI Images API on a curated endpoint: prompt, n, size and
@@ -1561,6 +1732,9 @@ function openAIImageInput(req, operation, images, model) {
       if (!present(req.aspect_ratio)) input.aspect_ratio = nearestRatio(sides.width, sides.height, KLING_IMAGE_RATIOS);
     } else if (spec.family === "kling4long") {
       if (!present(req.resolution)) input.resolution = longest > 1024 ? "2K" : "1K";
+    } else if (spec.family === "flux31") {
+      if (!present(req.resolution)) input.resolution = longest > 2048 ? "4k" : longest > 1024 ? "2k" : "1k";
+      if (!present(req.aspect_ratio)) input.aspect_ratio = nearestRatio(sides.width, sides.height, FLUX31_RATIOS);
     } else if (spec.family === "banana") {
       const longer = longest;
       if (!present(req.resolution)) input.resolution = longer > 2048 ? "4K" : longer > 1024 ? "2K" : "1K";

@@ -22,10 +22,10 @@ locale: zh-CN
 | `POST /fal/requests` | fal 队列：`{"model", "input", "priority"?, "start_timeout"?}`，`input` 为该 fal 端点自身的输入 | 所有声明的模型 |
 | `GET /fal/requests/{request_id}` | 以 fal 的格式返回状态和结果 | 所有声明的模型 |
 | `POST /v1/images/generations` | OpenAI Images 接口：`prompt`、`n`、`size`、`output_format`，以及 fal 自身字段如 `image_size`、`aspect_ratio`、`resolution`、`seed` | 精选图片模型 |
-| `POST /v1/images/edits` | OpenAI 图片编辑；所有 `image` 传入 `image_urls` | 精选的 `.../edit` 图片模型和 `kling/v4/image-to-image` |
+| `POST /v1/images/edits` | OpenAI 图片编辑；所有 `image` 传入 `image_urls` | 精选的 `.../edit` 图片模型、`kling/v4/image-to-image` 和 FLUX 3.1 的 `.../edit-image` 模型 |
 | `POST /v1/videos` | OpenAI 视频接口：`prompt`、`seconds`、`size`、`input_reference`，以及 fal 自身字段如 `resolution`、`aspect_ratio`、`generate_audio` | 精选视频模型 |
 
-精选图片模型：`fal-ai/flux/dev`、`fal-ai/flux/schnell`、`fal-ai/flux-2-pro`、`fal-ai/flux-2-pro/edit`、`fal-ai/nano-banana-pro`、`fal-ai/nano-banana-pro/edit`、`fal-ai/bytedance/seedream/v4.5/text-to-image`、`fal-ai/bytedance/seedream/v4.5/edit`、`bytedance/seedream/v5/pro/text-to-image`、`bytedance/seedream/v5/pro/edit`、`kling/v4/text-to-image`、`kling/v4/image-to-image`、`kling/v4/long-image`。
+精选图片模型：`fal-ai/flux/dev`、`fal-ai/flux/schnell`、`fal-ai/flux-2-pro`、`fal-ai/flux-2-pro/edit`、`fal-ai/nano-banana-pro`、`fal-ai/nano-banana-pro/edit`、`fal-ai/bytedance/seedream/v4.5/text-to-image`、`fal-ai/bytedance/seedream/v4.5/edit`、`bytedance/seedream/v5/pro/text-to-image`、`bytedance/seedream/v5/pro/edit`、`kling/v4/text-to-image`、`kling/v4/image-to-image`、`kling/v4/long-image`、`blackforestlabs/flux-3.1/text-to-image`、`blackforestlabs/flux-3.1/edit-image`、`blackforestlabs/flux-3.1/fast/text-to-image`、`blackforestlabs/flux-3.1/fast/edit-image`。
 
 精选视频模型，均含文生视频和图生视频：`fal-ai/kling-video/v3/pro/...`、`kling/v4/...`、`alibaba/wan-3.0/...`、`minimax/h3/...`、`google/gemini-omni-flash/v1.2/...`、`xai/grok-imagine-video/v1.5/...`（`text-to-video` 与 `image-to-video`），以及 `fal-ai/veo3.1` 和 `fal-ai/veo3.1/image-to-video`。
 
@@ -39,6 +39,7 @@ fal 路由也可在插件前缀下访问，如 `/byaiden_fal/fal/requests`。客
 
 - 图片模型报告 `images`（输出图片数）、`megapixels`（每张图片按 1024 x 1024 像素为一百万像素向上取整后求和）、`input_images`、`extra_input_images`（第一张之后的输入图片数，按每张输出图各计一次：Seedream 5.0 Pro 编辑的每张输出图都按每张额外输入图收费）、`large_output`（Nano Banana Pro 的 `4K`，Seedream 5.0 Pro 超过 1536 x 1536）、`web_search` 和 `units`。
 - Kling Image V4 图片模型（`kling/v4/...` 图片端点）报告 `images`（输出图片数）、`resolution`（`2K`、`4K`、`8K`；长图为 `1K` 或 `2K`）、`input_images`（图生图为参考图加元素数；长图为风格图、主体图或商品图数）、`layout`（`image`，或长图的 `webpage`、`ecommerce_short`、`ecommerce_medium`、`ecommerce_long`）和 `units`。fal 按交付的每张图片及其分辨率收费（长图按版式和分辨率），每个请求另按每张参考图或每个元素收 0.003。组图（`result_type: "series"`）按 `series_amount` 预扣，`"auto"` 时预扣 10 张，按实际交付的张数结算。
+- FLUX 3.1 模型（`blackforestlabs/flux-3.1/...`，标准版和 fast 版）报告 `images`（每个请求一张）、`resolution`（`1K`、`2K`、`4K`）和 `units`。fal 只按分辨率对每张图片收一个价格，宽高比和参考图数量（编辑端点最多 10 张）都不影响价格。插件总是显式发送 `resolution`，请求未填时为 fal 默认的 `1k`。在 OpenAI 图片接口上，`size` 按较长边选择分辨率（超过 2048 像素为 `4k`，超过 1024 为 `2k`，否则 `1k`），并取最接近的宽高比；请求自己设置了 `resolution` 或 `aspect_ratio` 时以请求为准。
 - 视频模型报告 `seconds`、`resolution`（`360p`、`480p`、`720p`、`768p`、`1080p`、`2k`、`4k`）、`audio` 和 `units`。
 - 占位模型只报告 `units`。
 - `units` 是 fal 自己的计费单位数。fal 在结果的 `X-Fal-Billable-Units` 响应头中返回它，且已按该端点的计价单位计数，因此费用为 `units` 乘以该端点的单价（见 [fal 定价接口](https://fal.ai/docs/documentation/model-apis/pricing)或模型页面）。结果返回前，插件按估算预扣：精选模型按请求的图片数、百万像素或秒数；占位模型按请求的 `num_images`、请求的 `duration` 秒数，否则按一个单位。
@@ -59,6 +60,8 @@ fal 路由也可在插件前缀下访问，如 `/byaiden_fal/fal/requests`。客
 | `kling/v4/text-to-image` | `u("resolution") == "8K" ? tier("8K", u("images") * 0.157) : u("resolution") == "4K" ? tier("4K", u("images") * 0.094) : tier("2K", u("images") * 0.063)` |
 | `kling/v4/image-to-image` | `u("resolution") == "8K" ? tier("8K", u("images") * 0.157 + u("input_images") * 0.003) : u("resolution") == "4K" ? tier("4K", u("images") * 0.094 + u("input_images") * 0.003) : tier("2K", u("images") * 0.063 + u("input_images") * 0.003)` |
 | `kling/v4/long-image` | `u("layout") == "webpage" && u("resolution") == "2K" ? tier("webpage 2K", u("images") * 0.596 + u("input_images") * 0.003) : u("layout") == "webpage" ? tier("webpage 1K", u("images") * 0.549 + u("input_images") * 0.003) : u("layout") == "ecommerce_long" && u("resolution") == "2K" ? tier("ecommerce long 2K", u("images") * 0.862 + u("input_images") * 0.003) : u("layout") == "ecommerce_long" ? tier("ecommerce long 1K", u("images") * 0.784 + u("input_images") * 0.003) : u("layout") == "ecommerce_medium" && u("resolution") == "2K" ? tier("ecommerce medium 2K", u("images") * 0.549 + u("input_images") * 0.003) : u("layout") == "ecommerce_medium" ? tier("ecommerce medium 1K", u("images") * 0.47 + u("input_images") * 0.003) : u("resolution") == "2K" ? tier("ecommerce short 2K", u("images") * 0.282 + u("input_images") * 0.003) : tier("ecommerce short 1K", u("images") * 0.235 + u("input_images") * 0.003)` |
+| `blackforestlabs/flux-3.1/text-to-image`、`blackforestlabs/flux-3.1/edit-image` | `u("resolution") == "4K" ? tier("4K", u("images") * 0.28) : u("resolution") == "2K" ? tier("2K", u("images") * 0.06) : tier("1K", u("images") * 0.03)` |
+| `blackforestlabs/flux-3.1/fast/...`（两者） | `u("resolution") == "4K" ? tier("4K", u("images") * 0.11) : u("resolution") == "2K" ? tier("2K", u("images") * 0.04) : tier("1K", u("images") * 0.015)` |
 | `fal-ai/kling-video/v3/pro/...`（两者） | `u("audio") == true ? tier("audio", u("seconds") * 0.168) : tier("muted", u("seconds") * 0.112)` |
 | `kling/v4/...`（两者） | `u("resolution") == "1080p" ? tier("1080p", u("seconds") * 0.235) : tier("720p", u("seconds") * 0.157)` |
 | `alibaba/wan-3.0/...`（两者） | `u("resolution") == "1080p" ? tier("1080p", u("seconds") * 0.2) : u("resolution") == "720p" ? tier("720p", u("seconds") * 0.1) : tier("480p", u("seconds") * 0.05)` |
@@ -68,7 +71,7 @@ fal 路由也可在插件前缀下访问，如 `/byaiden_fal/fal/requests`。客
 | `xai/grok-imagine-video/v1.5/...`（两者） | `u("resolution") == "1080p" ? tier("1080p", u("seconds") * 0.25) : u("resolution") == "720p" ? tier("720p", u("seconds") * 0.14) : tier("480p", u("seconds") * 0.08)` |
 | `fal-endpoint-1` 至 `fal-endpoint-10` | `tier("base", u("units") * P)`，`P` 为该占位模型所映射端点的单价 |
 
-价格说明：FLUX.2 Pro 也对输入图片按百万像素收费，编辑表达式把每张输入图片按一百万像素计。Seedream 5.0 Pro 的价格被 fal 标为暂定。Gemini Omni Flash 还会收取输入 token 费用，表达式未计入。Kling v3 的语音控制比普通音频更贵，未包含在内。任何精选模型也可改为按 `units` 乘以其 fal 单价定价，与 fal 自己的计数完全一致。Kling Image V4 的表达式与 fal 公布的规则完全一致：按交付图片及其分辨率计价，另按每张参考图或每个元素收 0.003。
+价格说明：FLUX.2 Pro 也对输入图片按百万像素收费，编辑表达式把每张输入图片按一百万像素计。Seedream 5.0 Pro 的价格被 fal 标为暂定。Gemini Omni Flash 还会收取输入 token 费用，表达式未计入。Kling v3 的语音控制比普通音频更贵，未包含在内。任何精选模型也可改为按 `units` 乘以其 fal 单价定价，与 fal 自己的计数完全一致。Kling Image V4 的表达式与 fal 公布的规则完全一致：按交付图片及其分辨率计价，另按每张参考图或每个元素收 0.003。FLUX 3.1 的表达式同样与 fal 公布的规则完全一致：每张图片按分辨率一个价格。
 
 ## 示例
 
@@ -111,6 +114,7 @@ curl https://your-gateway.example.com/fal/requests/{request_id} \
 - 插件路由只接受携带网关令牌的 `Authorization: Bearer`；fal 官方 SDK 以 `Key` 认证访问 fal 自身地址，不能直接指向网关使用。
 - `sync_mode: true` 会被拒绝，因为它以 data URI 返回输出，队列中无结果可取。不提供 webhook，由网关轮询。
 - 输入为 URL 或 data URI。在 OpenAI 接口上传的文件会以 data URI 发给 fal。图片编辑不支持 `mask`。
+- FLUX 3.1 每个请求只生成一张图片：OpenAI 图片接口上 `n` 大于 1 会被拒绝，需要多张时请分开请求。
 - fal 只保留请求结果一小时，结果达到 10 KB 时只保留六分钟，因此网关在状态变为 `COMPLETED` 后立即读取结果。输出文件保存在 fal 的媒体主机上，直到 fal 账户的媒体过期设置将其删除；网关从那里提供下载。
 - 只有位于 fal 媒体主机（`fal.media`、`*.fal.media`、`*.fal.ai`、`*.fal.run` 以及 `storage.googleapis.com/falserverless/`）上的输出文件会成为可下载产物。纯文本输出原样返回。
 - OpenAI Images 接口最多等待网关的协议超时（`TASK_PLUGIN_PROTOCOL_TIMEOUT_SECONDS`，默认 600 秒）。客户端放弃后重试会发起一个新的、单独计费的请求。

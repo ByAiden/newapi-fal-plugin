@@ -1860,6 +1860,426 @@
         "layout": "image",
         "units": 2
       }
+    },
+    {
+      "name": "flux 3.1 text to image sends the resolution explicitly",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "requestBody": {
+            "input": {
+              "prompt": "x",
+              "aspect_ratio": "16:9"
+            }
+          },
+          "requestHeaders": {
+            "Content-Type": "application/json",
+            "Accept": ""
+          },
+          "action": "generate",
+          "model": "blackforestlabs/flux-3.1/text-to-image",
+          "upstreamModel": "blackforestlabs/flux-3.1/text-to-image",
+          "baseUrl": "https://queue.fal.run",
+          "apiKey": "test-key",
+          "authHeader": "Bearer test-key",
+          "upstream": {
+            "kind": "vendor"
+          },
+          "config": {},
+          "files": [],
+          "publicTaskId": "task_public"
+        }
+      ],
+      "expected": {
+        "url": "https://queue.fal.run/blackforestlabs/flux-3.1/text-to-image",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "Authorization": "Key test-key"
+        },
+        "body": {
+          "prompt": "x",
+          "aspect_ratio": "16:9",
+          "resolution": "1k"
+        },
+        "action": "text_to_image"
+      }
+    },
+    {
+      "name": "flux 3.1 fast edit keeps layout boxes",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "requestBody": {
+            "input": {
+              "prompt": "move <dragon>",
+              "image_urls": [
+                "https://a/1.png",
+                "https://a/2.png"
+              ],
+              "resolution": "4K",
+              "bounding_boxes": [
+                {
+                  "label": "dragon",
+                  "description": "the dragon",
+                  "source_image_index": 1,
+                  "source_box": {
+                    "x_min": 0.1,
+                    "y_min": 0.2,
+                    "x_max": 0.6,
+                    "y_max": 0.9
+                  },
+                  "target_box": {
+                    "x_min": 0.1,
+                    "y_min": 0.2,
+                    "x_max": 0.6,
+                    "y_max": 0.9
+                  }
+                }
+              ]
+            }
+          },
+          "requestHeaders": {
+            "Content-Type": "application/json",
+            "Accept": ""
+          },
+          "action": "generate",
+          "model": "blackforestlabs/flux-3.1/fast/edit-image",
+          "upstreamModel": "blackforestlabs/flux-3.1/fast/edit-image",
+          "baseUrl": "https://queue.fal.run",
+          "apiKey": "test-key",
+          "authHeader": "Bearer test-key",
+          "upstream": {
+            "kind": "vendor"
+          },
+          "config": {},
+          "files": [],
+          "publicTaskId": "task_public"
+        }
+      ],
+      "expected": {
+        "url": "https://queue.fal.run/blackforestlabs/flux-3.1/fast/edit-image",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "Authorization": "Key test-key"
+        },
+        "body": {
+          "prompt": "move <dragon>",
+          "image_urls": [
+            "https://a/1.png",
+            "https://a/2.png"
+          ],
+          "resolution": "4k",
+          "bounding_boxes": [
+            {
+              "label": "dragon",
+              "description": "the dragon",
+              "source_box": {
+                "x_min": 0.1,
+                "y_min": 0.2,
+                "x_max": 0.6,
+                "y_max": 0.9
+              },
+              "target_box": {
+                "x_min": 0.1,
+                "y_min": 0.2,
+                "x_max": 0.6,
+                "y_max": 0.9
+              },
+              "source_image_index": 1
+            }
+          ]
+        },
+        "action": "image_edit"
+      }
+    },
+    {
+      "name": "flux 3.1 edit reserves one image at its resolution",
+      "hook": "extractUsage",
+      "args": [
+        {
+          "requestBody": {
+            "input": {
+              "prompt": "x",
+              "image_urls": [
+                "https://a/1.png",
+                "https://a/2.png",
+                "https://a/3.png"
+              ],
+              "resolution": "2k"
+            }
+          },
+          "requestHeaders": {
+            "Content-Type": "application/json",
+            "Accept": ""
+          },
+          "action": "generate",
+          "model": "blackforestlabs/flux-3.1/edit-image",
+          "upstreamModel": "blackforestlabs/flux-3.1/edit-image",
+          "baseUrl": "https://queue.fal.run",
+          "apiKey": "test-key",
+          "authHeader": "Bearer test-key",
+          "upstream": {
+            "kind": "vendor"
+          },
+          "config": {},
+          "files": [],
+          "publicTaskId": "task_public"
+        }
+      ],
+      "expected": {
+        "images": 1,
+        "resolution": "2K",
+        "units": 1
+      }
+    },
+    {
+      "name": "flux 3.1 edit takes at most 10 references",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "requestBody": {
+            "input": {
+              "prompt": "x",
+              "image_urls": [
+                "https://a/0.png",
+                "https://a/1.png",
+                "https://a/2.png",
+                "https://a/3.png",
+                "https://a/4.png",
+                "https://a/5.png",
+                "https://a/6.png",
+                "https://a/7.png",
+                "https://a/8.png",
+                "https://a/9.png",
+                "https://a/10.png"
+              ]
+            }
+          },
+          "requestHeaders": {
+            "Content-Type": "application/json",
+            "Accept": ""
+          },
+          "action": "generate",
+          "model": "blackforestlabs/flux-3.1/edit-image",
+          "upstreamModel": "blackforestlabs/flux-3.1/edit-image",
+          "baseUrl": "https://queue.fal.run",
+          "apiKey": "test-key",
+          "authHeader": "Bearer test-key",
+          "upstream": {
+            "kind": "vendor"
+          },
+          "config": {},
+          "files": [],
+          "publicTaskId": "task_public"
+        }
+      ],
+      "expectedError": "at most 10 images"
+    },
+    {
+      "name": "flux 3.1 text to image box needs a box",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "requestBody": {
+            "input": {
+              "prompt": "x",
+              "bounding_boxes": [
+                {
+                  "description": "a fox"
+                }
+              ]
+            }
+          },
+          "requestHeaders": {
+            "Content-Type": "application/json",
+            "Accept": ""
+          },
+          "action": "generate",
+          "model": "blackforestlabs/flux-3.1/text-to-image",
+          "upstreamModel": "blackforestlabs/flux-3.1/text-to-image",
+          "baseUrl": "https://queue.fal.run",
+          "apiKey": "test-key",
+          "authHeader": "Bearer test-key",
+          "upstream": {
+            "kind": "vendor"
+          },
+          "config": {},
+          "files": [],
+          "publicTaskId": "task_public"
+        }
+      ],
+      "expectedError": "box is required"
+    },
+    {
+      "name": "flux 3.1 through another gateway",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "requestBody": {
+            "input": {
+              "prompt": "x",
+              "image_urls": [
+                "https://a/1.png"
+              ],
+              "resolution": "4k"
+            }
+          },
+          "requestHeaders": {
+            "Content-Type": "application/json",
+            "Accept": ""
+          },
+          "action": "generate",
+          "model": "blackforestlabs/flux-3.1/fast/edit-image",
+          "upstreamModel": "blackforestlabs/flux-3.1/fast/edit-image",
+          "baseUrl": "http://middle.example:3000",
+          "apiKey": "sk-gateway",
+          "authHeader": "Bearer sk-gateway",
+          "upstream": {
+            "kind": "new_api"
+          },
+          "config": {},
+          "files": [],
+          "publicTaskId": "task_public"
+        }
+      ],
+      "expected": {
+        "url": "http://middle.example:3000/byaiden_fal/fal/requests",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "Authorization": "Bearer sk-gateway"
+        },
+        "body": {
+          "model": "blackforestlabs/flux-3.1/fast/edit-image",
+          "input": {
+            "prompt": "x",
+            "image_urls": [
+              "https://a/1.png"
+            ],
+            "resolution": "4k"
+          }
+        },
+        "action": "image_edit"
+      }
+    },
+    {
+      "name": "flux 3.1 result succeeds and keeps billable units",
+      "hook": "parseTaskResult",
+      "args": [
+        {
+          "taskId": "req-1",
+          "publicTaskId": "task_public",
+          "action": "generate",
+          "model": "blackforestlabs/flux-3.1/text-to-image",
+          "upstreamModel": "blackforestlabs/flux-3.1/text-to-image",
+          "baseUrl": "https://queue.fal.run",
+          "apiKey": "test-key",
+          "authHeader": "Bearer test-key",
+          "upstream": {
+            "kind": "vendor"
+          },
+          "config": {},
+          "data": null,
+          "state": {
+            "app": "/blackforestlabs/flux-3.1",
+            "facts": {
+              "images": 1,
+              "resolution": "4K",
+              "units": 1
+            }
+          }
+        },
+        {
+          "images": [
+            {
+              "url": "https://v3b.fal.media/files/f31.jpg",
+              "content_type": "image/jpeg",
+              "width": 4096,
+              "height": 4096
+            }
+          ]
+        },
+        {
+          "status": 200,
+          "headers": {
+            "X-Fal-Billable-Units": "1"
+          }
+        }
+      ],
+      "expected": {
+        "status": "SUCCESS",
+        "progress": "100%",
+        "state": {
+          "app": "/blackforestlabs/flux-3.1",
+          "facts": {
+            "images": 1,
+            "resolution": "4K",
+            "units": 1
+          },
+          "billable_units": 1
+        }
+      }
+    },
+    {
+      "name": "flux 3.1 settles on the delivered image",
+      "hook": "extractUsageOnComplete",
+      "args": [
+        {
+          "taskId": "req-1",
+          "publicTaskId": "task_public",
+          "action": "generate",
+          "model": "blackforestlabs/flux-3.1/text-to-image",
+          "upstreamModel": "blackforestlabs/flux-3.1/text-to-image",
+          "baseUrl": "https://queue.fal.run",
+          "apiKey": "test-key",
+          "authHeader": "Bearer test-key",
+          "upstream": {
+            "kind": "vendor"
+          },
+          "config": {},
+          "data": null,
+          "state": {
+            "app": "/blackforestlabs/flux-3.1",
+            "facts": {
+              "images": 1,
+              "resolution": "4K",
+              "units": 1
+            }
+          }
+        },
+        {
+          "status": "SUCCESS",
+          "plugin_state": {
+            "app": "/blackforestlabs/flux-3.1",
+            "facts": {
+              "images": 1,
+              "resolution": "4K",
+              "units": 1
+            },
+            "billable_units": 1
+          }
+        },
+        {
+          "images": [
+            {
+              "url": "https://v3b.fal.media/files/f31.jpg",
+              "content_type": "image/jpeg",
+              "width": 4096,
+              "height": 4096
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "images": 1,
+        "resolution": "4K",
+        "units": 1
+      }
     }
   ]
 }
